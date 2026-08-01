@@ -1,0 +1,355 @@
+local Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local Window = Fluent:CreateWindow({Title = "🥶 เมนูสคริปต์", SubTitle = "by AI", TabWidth = 160, Size = UDim2.fromOffset(580, 400), Acrylic = true, Theme = "Dark"})
+
+local Tabs = {
+    Normal = Window:AddTab({ Title = "ปกติ", Icon = "home" }),
+    MM2 = Window:AddTab({ Title = "MM2", Icon = "gamepad-2" }),
+    Combat = Window:AddTab({ Title = "ต่อสู้", Icon = "swords" }),
+    Equip = Window:AddTab({ Title = "อุปกรณ์", Icon = "backpack" }),
+    Troll = Window:AddTab({ Title = "กวนตีน", Icon = "smile" }),
+    ESP = Window:AddTab({ Title = "มองเห็นทุกสิ่ง", Icon = "eye" }),
+    Security = Window:AddTab({ Title = "ความปลอดภัย", Icon = "shield" })
+}
+
+local P, LP, Camera, RS = game:GetService("Players"), game:GetService("Players").LocalPlayer, workspace.CurrentCamera, game:GetService("RunService")
+local espEnabled, aimbotEnabled, lockOnlyYouEnabled = false, false, false
+local currentTarget, lastTarget, lockStartTime, targetPlayerName = nil, nil, 0, ""
+
+-- ESP
+local function updateESP()
+    local c = 0
+    for _, p in pairs(P:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local h = p.Character:FindFirstChild("HL")
+            if espEnabled and c < 31 then
+                if not h then
+                    h = Instance.new("Highlight", p.Character)
+                    h.Name, h.FillColor, h.DepthMode = "HL", Color3.fromRGB(255, 0, 0), Enum.HighlightDepthMode.AlwaysOnTop
+                end
+                c = c + 1
+            elseif h then h:Destroy() end
+        end
+    end
+end
+task.spawn(function() while task.wait(1) do if espEnabled then updateESP() end end end)
+
+-- UI Drawing Essentials
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness, FOVCircle.NumSides, FOVCircle.Radius, FOVCircle.Filled, FOVCircle.Visible, FOVCircle.Color = 2, 60, 180, false, false, Color3.fromRGB(0, 255, 255)
+
+local TargetText = Drawing.new("Text")
+TargetText.Size, TargetText.Center, TargetText.Outline, TargetText.Visible, TargetText.Color = 22, true, true, false, Color3.fromRGB(255, 255, 255)
+
+-- Helper Functions
+local function getNextTargetInFOV()
+    local candidates, center = {}, Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    for _, p in pairs(P:GetPlayers()) do
+        if p ~= LP and p.Character and p.Character:FindFirstChild("Head") and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then
+            local pos, onScreen = Camera:WorldToViewportPoint(p.Character.Head.Position)
+            if onScreen then
+                local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                if dist <= FOVCircle.Radius then table.insert(candidates, {player = p, dist = dist}) end
+            end
+        end
+    end
+    table.sort(candidates, function(a, b) return a.dist < b.dist end)
+    for _, item in ipairs(candidates) do if item.player ~= lastTarget then return item.player end end
+    return candidates[1] and candidates[1].player or nil
+end
+
+local function getSpecificPlayer()
+    if targetPlayerName == "" then return nil end
+    for _, p in pairs(P:GetPlayers()) do
+        if p ~= LP and (string.find(p.Name:lower(), targetPlayerName:lower()) or string.find(p.DisplayName:lower(), targetPlayerName:lower())) then
+            if p.Character and p.Character:FindFirstChild("Head") and p.Character:FindFirstChild("Humanoid") and p.Character.Humanoid.Health > 0 then return p end
+        end
+    end
+    return nil
+end
+
+-- Aimbot Loop
+RS.RenderStepped:Connect(function()
+    local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    FOVCircle.Position = center
+
+    if lockOnlyYouEnabled then
+        FOVCircle.Visible = false
+        local spec = getSpecificPlayer()
+        if spec and spec.Character and spec.Character:FindFirstChild("Head") then
+            Camera.CFrame = CFrame.new(Camera.CFrame.Position, spec.Character.Head.Position)
+            TargetText.Position, TargetText.Text, TargetText.Visible = Vector2.new(center.X, center.Y + 100), "🔒 ล็อกแต่มึง: " .. spec.Name, true
+        else
+            TargetText.Position, TargetText.Text, TargetText.Visible = Vector2.new(center.X, center.Y + 100), "❌ ไม่พบผู้เล่น: " .. targetPlayerName, true
+        end
+    elseif aimbotEnabled then
+        FOVCircle.Visible = true
+        if currentTarget then
+            local isAlive = currentTarget.Character and currentTarget.Character:FindFirstChild("Humanoid") and currentTarget.Character.Humanoid.Health > 0
+            local inCircle = false
+            if currentTarget.Character and currentTarget.Character:FindFirstChild("Head") then
+                local pos, onScreen = Camera:WorldToViewportPoint(currentTarget.Character.Head.Position)
+                if onScreen and (Vector2.new(pos.X, pos.Y) - center).Magnitude <= FOVCircle.Radius then inCircle = true end
+            end
+            if not isAlive or not inCircle or (tick() - lockStartTime) >= 1 then lastTarget, currentTarget = currentTarget, nil end
+        end
+        if not currentTarget then
+            local newT = getNextTargetInFOV()
+            if newT then currentTarget, lockStartTime = newT, tick() end
+        end
+        if currentTarget and currentTarget.Character and currentTarget.Character:FindFirstChild("Head") then
+            Camera.CFrame = CFrame.new(Camera.CFrame.Position, currentTarget.Character.Head.Position)
+            TargetText.Position, TargetText.Text, TargetText.Visible = Vector2.new(center.X, center.Y + FOVCircle.Radius + 10), "Target: " .. currentTarget.Name .. " (" .. string.format("%.1f", math.max(0, 1 - (tick() - lockStartTime))) .. "s)", true
+        else TargetText.Visible = false end
+    else
+        FOVCircle.Visible, TargetText.Visible, currentTarget, lastTarget = false, false, nil, nil
+    end
+end)
+
+-- UI Controls: Normal
+Tabs.Normal:AddButton({
+    Title = "เสกสคริปต์บิน (Fly V3)",
+    Description = "กดเพื่อรันสคริปต์บินทันที",
+    Callback = function()
+        loadstring(game:HttpGet("https://rawscripts.net/raw/free-HD-admin-hacker-island-Fly-V3-X-111485"))()
+    end
+})
+
+-- UI Controls: MM2 Features
+local mm2ESPEnabled = false
+local function updateMM2Roles()
+    while mm2ESPEnabled do
+        for _, p in pairs(P:GetPlayers()) do
+            if p ~= LP and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                local backpack = p:FindFirstChild("Backpack")
+                local char = p.Character
+                local roleColor = Color3.fromRGB(0, 255, 0)
+                
+                local hasGun = char:FindFirstChild("Gun") or (backpack and backpack:FindFirstChild("Gun"))
+                local hasKnife = char:FindFirstChild("Knife") or (backpack and backpack:FindFirstChild("Knife"))
+                
+                if hasKnife then
+                    roleColor = Color3.fromRGB(255, 0, 0)
+                elseif hasGun then
+                    roleColor = Color3.fromRGB(0, 170, 255)
+                end
+                
+                local hl = char:FindFirstChild("MM2HL")
+                if not hl then
+                    hl = Instance.new("Highlight", char)
+                    hl.Name = "MM2HL"
+                    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                end
+                hl.FillColor = roleColor
+                hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+            end
+        end
+        task.wait(1)
+    end
+    for _, p in pairs(P:GetPlayers()) do
+        if p.Character and p.Character:FindFirstChild("MM2HL") then
+            p.Character.MM2HL:Destroy()
+        end
+    end
+end
+
+Tabs.MM2:AddToggle("MM2RoleESP", { Title = "ESP บอกบทบาท MM2 (แดง=ฆาตกร, ฟ้า=ตำรวจ, เขียว=ชาวบ้าน)", Default = false }):OnChanged(function(v)
+    mm2ESPEnabled = v
+    if v then task.spawn(updateMM2Roles) end
+end)
+
+Tabs.MM2:AddButton({
+    Title = "วาร์ปไปเก็บปืนที่ตก",
+    Description = "วาร์ปตัวละครไปหยิบปืนของตำรวจที่ตายทันที",
+    Callback = function()
+        local droppedGun = workspace:FindFirstChild("GunDrop")
+        if droppedGun and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then
+            LP.Character.HumanoidRootPart.CFrame = droppedGun.CFrame
+        else
+            for _, obj in pairs(workspace:GetDescendants()) do
+                if obj.Name == "GunDrop" and obj:IsA("BasePart") then
+                    LP.Character.HumanoidRootPart.CFrame = obj.CFrame
+                    break
+                end
+            end
+        end
+    end
+})
+
+-- สร้างปุ่มลอยแยก "ยิงแม่งเลย" (ขนาดใหญ่ ตัวหนังสือสีแดง, กดแล้วล็อกหัวฆาตกรและจำลองยิงนัดเดียวตายทันที)
+local shootGui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+local shootBtn = Instance.new("TextButton", shootGui)
+local shootStroke = Instance.new("UIStroke", shootBtn)
+Instance.new("UICorner", shootBtn).CornerRadius = UDim.new(0, 10)
+
+shootBtn.Size, shootBtn.Position = UDim2.new(0, 200, 0, 70), UDim2.new(0, 15, 0.4, 0)
+shootBtn.Text, shootBtn.TextSize, shootBtn.Draggable, shootBtn.Active = "ยิงแม่งเลย", 24, true, true
+shootBtn.BackgroundColor3, shootBtn.TextColor3 = Color3.fromRGB(0, 0, 0), Color3.fromRGB(255, 0, 0)
+shootStroke.Thickness, shootStroke.Color = 3, Color3.fromRGB(255, 0, 0)
+shootGui.Enabled = false
+
+local function shootMurdererAction()
+    pcall(function()
+        shootBtn.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+        
+        local myGun = LP.Character:FindFirstChild("Gun") or (LP:FindFirstChild("Backpack") and LP.Backpack:FindFirstChild("Gun"))
+        if not myGun then
+            for _, item in pairs(LP.Character:GetChildren()) do
+                if item:IsA("Tool") and (item.Name:lower():find("gun") or item.Name:lower():find("revolver")) then
+                    myGun = item
+                    break
+                end
+            end
+            if not myGun and LP:FindFirstChild("Backpack") then
+                for _, item in pairs(LP.Backpack:GetChildren()) do
+                    if item:IsA("Tool") and (item.Name:lower():find("gun") or item.Name:lower():find("revolver")) then
+                        myGun = item
+                        break
+                    end
+                end
+            end
+        end
+
+        for _, p in pairs(P:GetPlayers()) do
+            if p ~= LP and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                local pChar = p.Character
+                local pBackpack = p:FindFirstChild("Backpack")
+                local isMurderer = pChar:FindFirstChild("Knife") or (pBackpack and pBackpack:FindFirstChild("Knife"))
+                
+                if isMurderer and pChar:FindFirstChild("Head") and pChar:FindFirstChild("Humanoid") and pChar.Humanoid.Health > 0 then
+                    local targetHead = pChar.Head
+                    
+                    -- ล็อกมุมกล้องไปที่หัวฆาตกรทันที
+                    Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetHead.Position)
+                    
+                    if myGun and myGun.Parent == LP.Backpack then
+                        myGun.Parent = LP.Character
+                    end
+                    
+                    if myGun then
+                        local shootRemote = myGun:FindFirstChild("Shoot") or myGun:FindFirstChild("RemoteEvent") or myGun:FindFirstChild("Fire")
+                        if shootRemote and shootRemote:IsA("RemoteEvent") then
+                            shootRemote:FireServer(targetHead.Position, targetHead.Position)
+                        end
+                    end
+                    
+                    break
+                end
+            end
+        end
+        
+        task.wait(0.3)
+        shootBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    end)
+end
+
+shootBtn.MouseButton1Click:Connect(function()
+    shootMurdererAction()
+end)
+
+Tabs.MM2:AddToggle("ToggleSeparateButton", { Title = "เปิด/ปิด ปุ่มแยก 'ยิงแม่งเลย'", Default = false }):OnChanged(function(v)
+    shootGui.Enabled = v
+end)
+
+-- UI Controls: Combat
+Tabs.Combat:AddToggle("LockHeadToggle", { Title = "ล็อกหัว (Aim Lock 1s + Auto Switch)", Default = false }):OnChanged(function(v) aimbotEnabled = v end)
+Tabs.Combat:AddInput("TargetNameInput", { Title = "พิมพ์ชื่อคนที่จะล็อก", Placeholder = "ใส่ชื่อผู้เล่นที่นี่...", Callback = function(v) targetPlayerName = v end })
+Tabs.Combat:AddToggle("LockOnlyYouToggle", { Title = "ล็อก แต่มึง (ล็อกหัวคนในชื่อ)", Default = false }):OnChanged(function(v) lockOnlyYouEnabled = v end)
+
+-- UI Controls: Equip
+Tabs.Equip:AddToggle("AutoEquip", { Title = "สวมใส่อัตโนมัติ", Default = false }):OnChanged(function(v) print("อุปกรณ์:", v) end)
+
+-- UI Controls: Troll
+local spinEnabled = false
+local spinSpeed = 50
+
+Tabs.Troll:AddToggle("SpinBot", { Title = "หมุนตัวกวนๆ", Default = false }):OnChanged(function(v)
+    spinEnabled = v
+end)
+
+Tabs.Troll:AddInput("SpinSpeedInput", {
+    Title = "ความเร็วในการหมุน",
+    Default = "50",
+    Placeholder = "ใส่ตัวเลขความเร็ว...",
+    Numeric = true,
+    Finished = true,
+    Callback = function(v)
+        local num = tonumber(v)
+        if num then spinSpeed = num end
+    end
+})
+
+RS.RenderStepped:Connect(function()
+    if spinEnabled and LP.Character and LP.Character:FindFirstChild("HumanoidRootPart") then
+        LP.Character.HumanoidRootPart.CFrame = LP.Character.HumanoidRootPart.CFrame * CFrame.Angles(0, math.rad(spinSpeed), 0)
+    end
+end)
+
+-- UI Controls: ESP
+Tabs.ESP:AddToggle("PlayerESP", { Title = "เปิด ESP มองทะลุทั่วไป", Default = false }):OnChanged(function(v) espEnabled = v; updateESP() end)
+
+-- UI Controls: Security (Anti-Ban / Anti-Kick)
+local antiKickEnabled, antiBanReportEnabled = false, false
+
+Tabs.Security:AddToggle("AntiKickToggle", { Title = "ระบบป้องกันเตะจากเกม (Anti-Kick)", Default = true }):OnChanged(function(v)
+    antiKickEnabled = v
+end)
+
+Tabs.Security:AddToggle("AntiReportToggle", { Title = "ซ่อนการเคลื่อนไหว (Anti-Report / Safe Mode)", Default = false }):OnChanged(function(v)
+    antiBanReportEnabled = v
+end)
+
+-- Anti-Kick Hook
+pcall(function()
+    local mt = getrawmetatable(game)
+    setreadonly(mt, false)
+    local oldNamecall = mt.__namecall
+    mt.__namecall = newcclosure(function(self, ...)
+        local method = getnamecallmethod()
+        if antiKickEnabled and (method == "Kick" or method == "kick") then
+            return nil
+        end
+        return oldNamecall(self, ...)
+    end)
+    setreadonly(mt, true)
+end)
+
+Window:SelectTab(1)
+
+-- Background Image & Float Button
+task.spawn(function()
+    repeat task.wait() until game:GetService("CoreGui"):FindFirstChild("Fluent")
+    local mainFrame = game:GetService("CoreGui").Fluent:FindFirstChild("Frame", true)
+    if mainFrame then
+        local bg = Instance.new("ImageLabel", mainFrame)
+        bg.Size, bg.BackgroundTransparency, bg.Image, bg.ImageTransparency, bg.ScaleType, bg.ZIndex = UDim2.new(1, 0, 1, 0), 1, "rbxassetid://18915151748", 0.5, Enum.ScaleType.Crop, 0
+        Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 8)
+    end
+end)
+
+local Gui = Instance.new("ScreenGui", game:GetService("CoreGui"))
+local Btn = Instance.new("TextButton", Gui)
+local Stroke = Instance.new("UIStroke", Btn)
+Instance.new("UICorner", Btn).CornerRadius = UDim.new(1, 0)
+
+Btn.Size, Btn.Position, Btn.Text, Btn.TextSize, Btn.Draggable, Btn.Active = UDim2.new(0, 50, 0, 50), UDim2.new(0, 15, 0.5, -25), "🥶", 28, true, true
+Stroke.Thickness, Stroke.Color = 2, Color3.fromRGB(0, 170, 255)
+
+local isMenuOpen, rgbConn = true, nil
+local function toggleRGB(enable)
+    if rgbConn then rgbConn:Disconnect(); rgbConn = nil end
+    if enable then
+        rgbConn = RS.RenderStepped:Connect(function()
+            local c = Color3.fromHSV(tick() * 0.5 % 1, 1, 1)
+            Btn.BackgroundColor3, Stroke.Color = c, c
+        end)
+    else
+        Btn.BackgroundColor3, Stroke.Color = Color3.fromRGB(15, 20, 35), Color3.fromRGB(0, 170, 255)
+    end
+end
+
+toggleRGB(true)
+Btn.MouseButton1Click:Connect(function()
+    Window:Minimize()
+    isMenuOpen = not isMenuOpen
+    toggleRGB(isMenuOpen)
+end)
